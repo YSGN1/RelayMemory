@@ -31,12 +31,17 @@ def kimlik(s):
 def baglan():
     DB.parent.mkdir(parents=True, exist_ok=True)
     with contextlib.closing(sqlite3.connect(DB, timeout=0.25)) as db, db:
-        db.execute("CREATE TABLE IF NOT EXISTS acik(id PRIMARY KEY, konum, dosya, kapsam)")
-        db.execute("CREATE TABLE IF NOT EXISTS sonuc(t, kapsam, istemci, model, girdi, onbellek, cikti, usd, hata, basari, beceri)")
-        db.execute("CREATE INDEX IF NOT EXISTS konu ON sonuc(kapsam,t)")
-        db.execute("CREATE TABLE IF NOT EXISTS olcum(t, kapsam, ad, deger, gerileme)")
-        db.execute("CREATE INDEX IF NOT EXISTS test ON olcum(kapsam,ad,t)")
-        db.execute("CREATE TABLE IF NOT EXISTS ara(id PRIMARY KEY, mesaj, veri, t)")
+        # İlk kurulumda şemayı tek işlemde oluştur. Eski dosyalar yerinde yükseltilir.
+        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS acik(id PRIMARY KEY, konum, dosya, kapsam)")
+            db.execute("CREATE TABLE IF NOT EXISTS sonuc(t, kapsam, istemci, model, girdi, onbellek, cikti, usd, hata, basari, beceri)")
+            db.execute("CREATE INDEX IF NOT EXISTS konu ON sonuc(kapsam,t)")
+            db.execute("CREATE TABLE IF NOT EXISTS olcum(t, kapsam, ad, deger, gerileme)")
+            db.execute("CREATE INDEX IF NOT EXISTS test ON olcum(kapsam,ad,t)")
+            db.execute("CREATE TABLE IF NOT EXISTS ara(id PRIMARY KEY, mesaj, veri, t)")
+            db.execute("PRAGMA user_version=1")
+            db.commit()
         yield db
 
 def dosya(istemci, v, sid):
@@ -174,16 +179,18 @@ def puanlar(db, kapsam):
     return {ad:(n,(ok+1)/(n+2)) for ad,ok,n in rows}
 
 def ipucu(db, kapsam, aday):
+    if kapsam.endswith(":genel"):
+        return ""
     rows = db.execute("SELECT hata,basari FROM sonuc WHERE kapsam=? ORDER BY t DESC LIMIT 10",(kapsam,)).fetchall()
     mesaj = ""
     for k in DERS:
-        if not kapsam.endswith(":genel") and sum(h==k for h,_ in rows)>=2 and rows[0][1]!=1:
+        if sum(h==k for h,_ in rows)>=2 and rows[0][1]!=1:
             mesaj = DERS[k]
             break
     son = db.execute("""SELECT ad FROM olcum WHERE kapsam=? AND gerileme=1 AND t>?
         AND t=(SELECT max(t) FROM olcum x WHERE x.kapsam=olcum.kapsam AND x.ad=olcum.ad)
         ORDER BY t DESC LIMIT 1""",(kapsam,time.time()-604800)).fetchone()
-    if son and not kapsam.endswith(":genel"):
+    if son:
         mesaj = f"{son[0]} geriledi. Aynı koşullarda yeniden ölç ve doğrulamadan tamamlandı sayma."
     if len(aday)>1:
         puan = puanlar(db,kapsam)

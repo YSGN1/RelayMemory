@@ -23,13 +23,14 @@ Varsayılan kasa kullanıcı profilindeki RelayMemory klasörüdür. Ayarlar, is
 
 ```powershell
 $uygulama = "$env:USERPROFILE\.relaymemory\sistem\relay.py"
+python $uygulama durum
 python $uygulama hafta
 python $uygulama verim
 python $uygulama yedekle
 python kur.py coz --istemci codex
 ```
 
-Ölçümler istemcinin sağladığı olaylara bağlıdır. USD değerleri desteklenen modellerin referans fiyatlarıyla tahmin edilir. Başarı yüzdesi gözlenen test sonuçlarını gösterir. Dağıtım yedi kısa yerel rehber içerir.
+Ölçümler istemcinin sağladığı olaylara bağlıdır. USD değerleri desteklenen modellerin referans fiyatlarıyla tahmin edilir. Başarı yüzdesi gözlenen test sonuçlarını gösterir. Dağıtım, yedi rehberin 48 Markdown dosyasını içerir. Tam rehber yolu aynı oturumda üç dakika boyunca kısaltılır. Her seçimde içerik bütünlüğü yeniden doğrulanır.
 
 ## Test
 
@@ -38,6 +39,18 @@ Testler geçici kullanıcı dizinlerinde çalışır. Kurulum testi bilgisayarda
 ```powershell
 python testler/test_relay.py --paket $paket
 python testler/test_verim.py
+python testler/test_hiz.py
 python testler/test_clients.py $paket $env:TEMP
 ```
 
+
+## Bakım ve ölçümler
+
+Durum komutu son yedi günün medyan ve p95 kanca gecikmelerini, eklenen karakter sayısını, hata sayısını ve rehber bütünlüğünü gösterir. Günlük bakım desteklenen oturum kapanışlarında çalışır. Yedek alır ve rehberleri denetler. Sürüm takibi etkinse haftada bir yeni sürümleri sorgular. Harici zamanlayıcılar paketle birlikte kurulmaz.
+
+## Rehber kaynakları
+
+- [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills/tree/702dac3bb2282d8c88c003acb15070e21331cd08) · [Lisans](belgeler/licenses/addyosmani.txt)
+- [supabase/agent-skills](https://github.com/supabase/agent-skills/tree/c9be0e931b7930f7d02126d04774d904c381e7d7) · [Lisans](belgeler/licenses/supabase.txt)
+- [mattpocock/skills](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581) · [Lisans](belgeler/licenses/mattpocock.txt)
+- [getsentry/skills](https://github.com/getsentry/skills/tree/6bc9c0e69772c3511c424a063e78f396566927dd) · [Lisans](belgeler/licenses/getsentry.txt)
