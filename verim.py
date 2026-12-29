@@ -32,7 +32,7 @@ def baglan():
     DB.parent.mkdir(parents=True, exist_ok=True)
     with contextlib.closing(sqlite3.connect(DB, timeout=0.25)) as db, db:
         # İlk kurulumda şemayı tek işlemde oluştur. Eski dosyalar yerinde yükseltilir.
-        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+        if db.execute("PRAGMA user_version").fetchone()[0] < 2:
             db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS acik(id PRIMARY KEY, konum, dosya, kapsam)")
             db.execute("CREATE TABLE IF NOT EXISTS sonuc(t, kapsam, istemci, model, girdi, onbellek, cikti, usd, hata, basari, beceri)")
@@ -40,7 +40,13 @@ def baglan():
             db.execute("CREATE TABLE IF NOT EXISTS olcum(t, kapsam, ad, deger, gerileme)")
             db.execute("CREATE INDEX IF NOT EXISTS test ON olcum(kapsam,ad,t)")
             db.execute("CREATE TABLE IF NOT EXISTS ara(id PRIMARY KEY, mesaj, veri, t)")
-            db.execute("PRAGMA user_version=1")
+            alanlar = {row[1] for row in db.execute("PRAGMA table_info(sonuc)")}
+            for ad in ("kaynak","yazma","giris_usd","cikis_usd"):
+                if ad not in alanlar:
+                    db.execute("ALTER TABLE sonuc ADD COLUMN " + ad)
+            db.execute("UPDATE sonuc SET kaynak='eski' WHERE kaynak IS NULL")
+            db.execute("CREATE INDEX IF NOT EXISTS tarih ON sonuc(t)")
+            db.execute("PRAGMA user_version=2")
             db.commit()
         yield db
 
@@ -72,26 +78,132 @@ def dosya(istemci, v, sid):
     if istemci == "codex" and p.is_relative_to(kok.resolve()) and sid in p.name and p.suffix == ".jsonl" and p.is_file():
         return p
 
-def kullanim(model, u):
-    a = u.get("input_tokens", u.get("inputTokens", u.get("promptTokenCount")))
-    b = u.get("output_tokens", u.get("outputTokens", u.get("candidatesTokenCount")))
-    c = u.get("cached_input_tokens", u.get("cachedContentTokenCount", (u.get("input_tokens_details") or {}).get("cached_tokens", 0)))
-    read, write = u.get("cache_read_input_tokens",0), u.get("cache_creation_input_tokens",0)
-    thought = u.get("thoughtsTokenCount",0)
-    if not all(type(n) is int and 0 <= n < 10**10 for n in (a,b,c,read,write,thought)) or c > a:
+# Standart metin API fiyatları, USD / milyon token.
+# Sıra: giriş, önbellek okuma, çıkış, kısa yazma, uzun yazma.
+TARIH = "2026-12-29"
+FIYAT = {
+    "gpt-6.3-astra": (8, .4, 40, 10, 20),
+    "gpt-6.2-sol": (2, .1, 10, 2.5, 5),
+    "gpt-6.1-terra": (1, .05, 5, 1.25, 2.5),
+    "gpt-6-luna": (.1, .01, .5, .125, .25),
+    "claude-opus-5-6": (4, .2, 20, 5, 8),
+    "claude-sonnet-5-6": (2, .1, 10, 2.5, 4),
+    "claude-sonnet-5-5": (2, .1, 10, 2.5, 4),
+    "claude-fable-5-2": (8, .2, 40, 10, 16),
+    "claude-haiku-4-5": (1, .1, 5, 1.25, 2),
+    "gemini-4-carbon": (4, .2, 20, None, None),
+    "gemini-4-neon": (3, .15, 15, None, None),
+}
+
+
+def sayi(n):
+    return type(n) in (float, int) and 0 <= n < 10**12 and math.isfinite(n)
+
+
+def tarife(model, toplam):
+    ad = str(model).lower().removeprefix("models/")
+    ad = re.sub(r"-20\d{2}-?\d{2}-?\d{2}$", "", ad)
+    if ad.startswith("claude-"):
+        ad = ad.replace(".", "-")
+    yerel = DB.parent.parent / "fiyatlar.json"
+    if yerel.is_file():
+        try:
+            fiyat = json.loads(yerel.read_text("utf-8-sig")).get(ad)
+            if fiyat is not None:
+                if isinstance(fiyat, list) and len(fiyat) == 5 and all(map(sayi, fiyat)):
+                    return fiyat, "yerel"
+                return None, "geçersiz"
+        except (OSError, ValueError, AttributeError):
+            return None, "geçersiz"
+    fiyat = FIYAT.get(ad)
+    if fiyat and ad.startswith("gpt-") and toplam > 272000:
+        a, b, c, d, e = fiyat
+        fiyat = (a*2, b*2, c*1.5, d*2, e*2)
+    return fiyat, TARIH
+
+
+def hesap(model, u):
+    if not isinstance(u, dict):
         return None
-    b += thought
     usd = u.get("cost_usd")
-    if not isinstance(usd,(float,int)) or not math.isfinite(usd) or usd < 0:
-        usd = None
-        if model == "gpt-6.3-astra" and not (read or write):
-            x,y,z = (8,.4,40) if a <= 272000 else (16,.8,60)
-            usd = ((a-c)*x+c*y+b*z)/1e6
-        elif model in ("claude-opus-5-6","claude-opus-5.6") and not c:
-            uzun = (u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens",0)
-            if 0 <= uzun <= write:
-                usd = (a*4+read*.4+write*5+uzun*3+b*20)/1e6
-    return a+read+write,c+read,b,usd
+    bildirilen = usd if sayi(usd) else None
+    a = u.get("input_tokens", u.get("inputTokens", u.get("promptTokenCount",u.get("prompt_tokens"))))
+    b = u.get("output_tokens", u.get("outputTokens", u.get("candidatesTokenCount",u.get("completion_tokens"))))
+    if a is None or b is None:
+        return (None,None,None,bildirilen,"bildirilen",None,None,None) if bildirilen is not None else None
+    detay = u.get("input_tokens_details") or u.get("prompt_tokens_details") or {}
+    cache = u.get("cache_creation") or {}
+    if not isinstance(detay,dict) or not isinstance(cache,dict):
+        return None
+    c = u.get("cached_input_tokens", u.get("cachedContentTokenCount",detay.get("cached_tokens",0)))
+    read = u.get("cache_read_input_tokens",0)
+    write = u.get("cache_creation_input_tokens",0)
+    included = u.get("cache_write_input_tokens",detay.get("cache_write_tokens",0))
+    uzun = cache.get("ephemeral_1h_input_tokens",0)
+    thought = u.get("thoughtsTokenCount",0)
+    if not all(type(n) is int and 0 <= n < 10**10 for n in (a,b,c,read,write,included,uzun,thought)):
+        return None
+    if c+included>a or uzun>write:
+        return None
+    tokens = (a+read+write,c+read,b+thought)
+    if bildirilen is not None:
+        return (*tokens,bildirilen,"bildirilen",write+included,None,None)
+    fiyat, kaynak = tarife(model,tokens[0])
+    if not fiyat or (write+included and fiyat[3] is None):
+        return (*tokens,None,"bilinmiyor",write+included,None,None)
+    x, y, z, kisa, saat = fiyat
+    giris = ((a-c-included)*x + (c+read)*y + (write+included-uzun)*(kisa or 0) + uzun*(saat or 0))/1e6
+    cikis = (b+thought)*z/1e6
+    return (*tokens,giris+cikis,kaynak,write+included,giris,cikis)
+
+
+def kullanim(model, u):
+    detay = hesap(model,u)
+    return detay[:4] if detay else None
+
+
+def maliyet(gun=30):
+    gun = int(gun)
+    if not 1 <= gun <= 3650:
+        raise ValueError("1–3650 gün seçin")
+    basla = time.time()-gun*86400
+    with baglan() as db:
+        # Eski satırlarda yazma kırılımı yok. Yalnızca standart GPT metin
+        # tahminlerini geçici tabloda tut, ilk ölçümü değiştirme.
+        db.execute("CREATE TEMP TABLE eski_fiyat(id INTEGER PRIMARY KEY, tutar REAL)")
+        for rid, model, giris, okuma, cikis in db.execute(
+                """SELECT rowid,model,girdi,onbellek,cikti FROM sonuc
+                WHERE t>=? AND kaynak='eski' AND usd IS NULL AND girdi IS NOT NULL
+                AND model LIKE 'gpt-%'""",(basla,)):
+            veri = hesap(model,dict(input_tokens=giris,cached_input_tokens=okuma,output_tokens=cikis))
+            if veri and veri[3] is not None:
+                db.execute("INSERT INTO eski_fiyat VALUES(?,?)",(rid,veri[3]))
+        def grupla(alanlar, etiket):
+            # Alanlar yalnızca aşağıdaki sabit rapor tanımlarından gelir.
+            query = f"""SELECT {alanlar}, count(*) kayıt, sum(girdi) giriş,
+                sum(onbellek) önbellek_okuma, sum(yazma) önbellek_yazma,
+                sum(cikti) çıkış, sum(girdi IS NULL) ölçülemeyen,
+                sum(usd IS NULL AND tutar IS NULL) fiyatsız, round(sum(usd),8) bilinen_USD,
+                round(sum(tutar),8) geriye_dönük_tahmin_USD,
+                round(sum(coalesce(usd,tutar)),8) tahmin_dahil_USD,
+                round(sum(CASE WHEN kaynak='bildirilen' THEN usd END),8) bildirilen_USD,
+                round(sum(CASE WHEN kaynak NOT IN ('bildirilen','eski') THEN usd END),8) tahmini_USD,
+                round(sum(CASE WHEN kaynak='eski' THEN usd END),8) geçmiş_USD,
+                round(sum(giris_usd),8) tahmini_giriş_USD,
+                round(sum(cikis_usd),8) tahmini_çıkış_USD
+                FROM sonuc LEFT JOIN eski_fiyat ON sonuc.rowid=eski_fiyat.id WHERE t>=? GROUP BY {alanlar} ORDER BY 1"""
+            cur = db.execute(query,(basla,))
+            alan = [c[0] for c in cur.description]
+            alan[0] = etiket
+            return [dict(zip(alan,r)) for r in cur]
+        return {"gün":gun, "standart_tarife":TARIH,"özet":grupla("'USD'","birim"),
+                "günlük":grupla("date(t,'unixepoch','localtime')","tarih"),
+                "modeller":grupla("istemci,model","istemci"),
+                "projeler":grupla("substr(kapsam,1,12)","proje_kodu"),
+                "fiyatı_bilinmeyen":[r[0] for r in db.execute(
+                    "SELECT DISTINCT model FROM sonuc WHERE t>=? AND girdi IS NOT NULL AND usd IS NULL AND rowid NOT IN (SELECT id FROM eski_fiyat)",(basla,))]}
+
+
 
 def satirlar(p, konum):
     if not p or konum < 0 or p.stat().st_size-konum > 24*1024**2:
@@ -119,7 +231,7 @@ def incele(rows, v):
         model = msg.get("model") or model
         u = msg.get("usage") or msg.get("usageMetadata")
         if isinstance(u,dict) and tip not in ("user","token_count") and isinstance(model,str):
-            data = kullanim(model,u)
+            data = hesap(model,u)
             if data:
                 kullanimlar[a.get("response_id") or msg.get("id") or i] = (model,data)
         parcalar = msg.get("content",[])
@@ -164,7 +276,7 @@ def incele(rows, v):
                 with contextlib.suppress(ValueError):
                     olcumler["pytest_"+testler[key]+"_"+n+"_ms"] = 1000*float(s)
     if not kullanimlar:
-        data = kullanim(model,v.get("usage") or v.get("usageMetadata") or {})
+        data = hesap(model,v.get("usage") or v.get("usageMetadata") or v)
         if data:
             kullanimlar[0] = (model,data)
     return list(kullanimlar.values()),model,hata,sonuc,beceri,olcumler
@@ -267,10 +379,12 @@ def bitir(db, kapsam, istemci, rows, v, ara=None):
         db.execute("INSERT INTO olcum VALUES(?,?,?,?,?)",(an,kapsam,ad,val,int(dusus)))
         if dusus:
             ok = 0
-    for i,(m,data) in enumerate(tum or [(model,(None,)*4)]):
+    for i,(m,data) in enumerate(tum or [(model,(None,)*8)]):
         if not isinstance(m,str) or not re.fullmatch(r"[\w./:-]{1,100}",m):
             m = "?"
-        db.execute("INSERT INTO sonuc VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        db.execute("""INSERT INTO sonuc
+                   (t,kapsam,istemci,model,girdi,onbellek,cikti,usd,kaynak,yazma,giris_usd,cikis_usd,hata,basari,beceri)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                    (an,kapsam,istemci,m,*data,*((hata,ok,beceri) if not i else (None,None,None))))
 
 def konu(v):

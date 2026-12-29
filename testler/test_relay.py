@@ -34,7 +34,7 @@ class Ev:
                     "CLAUDE_CONFIG_DIR": str(self.ev / ".claude"), "CODEX_HOME": str(self.ev / ".codex")}
         self.kasa, self.gb = self.ev / "RelayMemory", self.ev / ".relaymemory"
         self.a, self.b = self.ev / "Desktop/ProjeA", self.ev / "Desktop/ProjeB"
-        r = self.calis([PY, KOD / "kur.py", "sistem", "--paket", paket])
+        r = self.calis([PY, KOD / "kur.py", "sistem", "--elle", "--paket", paket])
         assert r.returncode == 0, r.stdout + r.stderr
         (self.gb / "kayit").mkdir(exist_ok=True)
         (self.gb / "kayit/bakim.damga").touch()  # arka plan bakımı teste karışmasın
@@ -178,7 +178,7 @@ def grup_dayanik(kok, paket):
     ad = ["kiraz", "zeytin", "fındık", "limon", "ceviz", "badem", "incir", "üzüm", "nar", "armut", "kestane", "vişne"]
     with ThreadPoolExecutor(6) as h:
         s = list(h.map(lambda x: e.kaydet(f"Eşzamanlı {x} bahçesi kaydı numara {ad.index(x)}.", "bu deneme kayıtlarını hatırla", "bilgi", ayri_kayit=True), ad))
-    assert all(x["durum"] == "kaydedildi" for x in s), s
+    assert all(isinstance(x,dict) and x["durum"] == "kaydedildi" for x in s), s
     assert len(list((e.kasa / "knowledge/relay/genel").glob("*.md"))) == 12
     # yedek, tam felaket kurtarma: yeni ev, yeniden kurulum, arama
     y = json.loads(e.relay("yedekle").stdout)
@@ -230,7 +230,7 @@ def grup_guncelle(kok, paket):
     e.soyle("claude", e.a, "mercan resifi notunu hatırla")
     assert e.kaydet("Mercan resifi notu.", "mercan resifi notunu hatırla", "bilgi")["durum"] == "kaydedildi"
     ilk, yedek = bak("önce"), json.loads(e.relay("yedekle").stdout)
-    r = e.calis([PY, KOD / "kur.py", "sistem", "--paket", paket])
+    r = e.calis([PY, KOD / "kur.py", "sistem", "--elle", "--paket", paket])
     assert r.returncode == 0, r.stdout + r.stderr
     yeni = bak("güncelleme sonrası")
     assert e.kaydet(f"Token {TOKEN}", "mercan resifi notunu hatırla", "bilgi")[0] == "HATA"

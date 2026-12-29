@@ -9,11 +9,10 @@ Python 3.11 veya üzeri gerekir. [AvenoxBeyin 3.41.1 sürümünü](https://githu
 ```powershell
 $paket = "C:\Tools\beyin-v3-3.41.1"
 python kur.py sistem --paket $paket
-python kur.py bagla --istemci codex --plan
-python kur.py bagla --istemci codex
+python kur.py kesfet --plan
 ```
 
-Birden fazla istemci seçmek için adlarını boşlukla ayırın. Desteklenen değerler `codex`, `claude`, `gemini`, `cursor` ve `antigravity`. İstemcinizde kanca veya MCP onayı istenirse yapılandırmayı inceleyin. Gemini CLI güvenilmeyen klasörlerde bağlantıyı kapatabilir. Cursor göreve özel bağlamı ilk araç sonucundan sonra alır.
+Windows kurulumu, bulunan destekli istemcilere bağlantı ekler ve kullanıcı oturumunda altı saatte bir keşif yapacak şekilde Görev Zamanlayıcı kaydı oluşturur. İlk kurulumda elle yönetmek için sistem komutuna --elle ekleyin. Daha sonra kur.py bagla --istemci ile seçilen istemcileri bağlayabilirsiniz. Desteklenen değerler `codex`, `claude`, `gemini`, `cursor` ve `antigravity`. İstemcinizde kanca veya MCP onayı istenirse yapılandırmayı inceleyin. Gemini CLI güvenilmeyen klasörlerde bağlantıyı kapatabilir. Cursor göreve özel bağlamı ilk araç sonucundan sonra alır.
 
 ## Kullanım ve gizlilik
 
@@ -26,6 +25,7 @@ $uygulama = "$env:USERPROFILE\.relaymemory\sistem\relay.py"
 python $uygulama durum
 python $uygulama hafta
 python $uygulama verim
+python $uygulama maliyet 30
 python $uygulama yedekle
 python kur.py coz --istemci codex
 ```
@@ -39,6 +39,7 @@ Testler geçici kullanıcı dizinlerinde çalışır. Kurulum testi bilgisayarda
 ```powershell
 python testler/test_relay.py --paket $paket
 python testler/test_verim.py
+python testler/test_otomatik.py $paket $env:TEMP
 python testler/test_hiz.py
 python testler/test_clients.py $paket $env:TEMP
 ```
@@ -46,7 +47,32 @@ python testler/test_clients.py $paket $env:TEMP
 
 ## Bakım ve ölçümler
 
-Durum komutu son yedi günün medyan ve p95 kanca gecikmelerini, eklenen karakter sayısını, hata sayısını ve rehber bütünlüğünü gösterir. Günlük bakım desteklenen oturum kapanışlarında çalışır. Yedek alır ve rehberleri denetler. Sürüm takibi etkinse haftada bir yeni sürümleri sorgular. Harici zamanlayıcılar paketle birlikte kurulmaz.
+Her denetimde istemcilerin komutları ve kurulum izleri aranır. Elle bağlantısı kesilen istemciler tekrar bağlanana kadar atlanır. Uygulamanın kendisi indirilmez. Keşif sonucu ve son bakım tarihi durum raporundadır.
+
+İlk zamanlanmış çalışmada ve ardından en az yedi gün arayla yerel yedek alınır, arşiv dosyalarının özetleri kontrol edilir, yedi rehber taranır ve kayit/haftalik.json üretilir. Günlük bakım, desteklenen oturum kapanışlarında da çalışır. Sürüm takibi etkinse açık sürüm listeleri sorgulanır. Otomatik paket yükseltmesi yapılmaz.
+
+Windows kullanıcı oturumu açıkken çalışır. Zamanı kaçan görev için ilk uygun fırsatta başlatma açıktır. Görev kaydı engellenirse izinleri kontrol edin ve zamanla komutunu yeniden çalıştırın.
+
+~~~powershell
+$kurucu = "$env:USERPROFILE\.relaymemory\sistem\kur.py"
+python $kurucu kesfet --plan
+python $kurucu kesfet
+python $kurucu rutin
+python $kurucu zamanla --sil
+python $kurucu zamanla
+~~~
+
+### Maliyet raporu
+
+Varsayılan 30 günlük rapor, 1–3650 günlük aralık kabul eder. İstemci, model, yerel gün ve takma proje koduna göre gruplar. Önbellek okuma ve yazma tokenları giriş toplamına dahildir. Çıkışa bildirilen düşünme tokenları bir kez eklenir. Bir kayıttaki bildirilen USD tutarı tahmine göre önceliklidir. Önceki sürümün tutarları ayrı tutulur. Eksik ücretli eski GPT kayıtlarında token bilgisi varsa önbellek yazımı sıfır varsayılarak ayrıca geriye dönük bir tahmin sunulur. İlk ölçüm korunur. Eksik ölçümler ve fiyatı bilinmeyen modeller sayılır.
+
+Standart metin API tarifeleri 29 Aralık 2026 tarihli bir anlık görüntüdür. Abonelik, kota, bölge, öncelikli işlem, medya, depolama, vergi ve araç ücretleri faturada farklılık yaratabilir. İstenirse kullanıcı profilindeki .relaymemory/fiyatlar.json dosyasında model başına beş değer girilebilir. Sırası milyon token başına USD olarak giriş, önbellek okuma, çıkış, kısa yazma ve uzun yazmadır. Yerel değerler yeni ölçümler için sabit ücret kullanır.
+
+~~~json
+{"example-model": [2, 0.1, 10, 2.5, 4]}
+~~~
+
+Tarifeler [OpenAI](https://developers.openai.com/api/docs/pricing), [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) ve [Google](https://ai.google.dev/gemini-api/docs/pricing) üzerinden kontrol edilebilir.
 
 ## Rehber kaynakları
 

@@ -1104,10 +1104,11 @@ def kaydet(metin, tur, kullanici_sozu_, proje=None, es_anlamlilar=(), her_sohbet
 
 
 def _etkinlestir(k):
-    kaynak = _not_yaz(k)
-    if k["her_sohbette"]:
-        _cekirdege_ekle(k["metin"])
-    return kaynak
+    with kilit("not-yaz", bekle=45, omur=180):
+        kaynak = _not_yaz(k)
+        if k["her_sohbette"]:
+            _cekirdege_ekle(k["metin"])
+        return kaynak
 
 
 def adaylar():
@@ -1339,7 +1340,7 @@ def durum():
                            "p95_ms":ms[(95*len(ms)-1)//100],
                            "ek_karakter":sum(o["kar"] for o in grup)}
     return {"aktif":not (ayar().get("kapali") or os.environ.get("RELAYMEMORY_KAPALI")),
-            "rehberler": rehber_kontrol(), "son_7_gün":metrik, "hata_sayısı":sum(h["t"]>=sinir for h in satirlar("hata.jsonl")),
+            "otomatik":oku_json(KAYIT/"otomatik.json",{}), "rehberler": rehber_kontrol(), "son_7_gün":metrik, "hata_sayısı":sum(h["t"]>=sinir for h in satirlar("hata.jsonl")),
             "ölçümler":verim_raporu()}
 
 
@@ -1484,7 +1485,7 @@ YARDIM = """Kullanım: relay.py <komut>
   unut KAYNAK               notu gerçekten sil
   yedekle | yedek-dogrula ZIP | geri-yukle ZIP BOS_KLASOR
   olc SORULAR.jsonl         arama isabetini ölç, gerilemeyi bildir
-  durum                     son 7 gün, hız, hata ve kullanım özeti
+  maliyet [gün]             istemci, model, proje ve gün bazında USD\n  durum                     son 7 gün, hız, hata ve kullanım özeti
   verim                     son 7 gün, token, tahmini USD, test ve gerileme
   takip                     kullanılan araçların yeni sürümleri
   kapat | ac                otomatik çalışmayı durdur / başlat"""
@@ -1500,13 +1501,22 @@ def main(a):
         return mcp()
     if k == "bakim":
         try:
-            return bakim()
+            with kilit("bakim",bekle=5,omur=1200):
+                return bakim()
         except Exception as h:  # arka planda çalışır; hata haftalık özette görünsün
             ekle("hata.jsonl", {"istemci": "bakim", "olay": "bakim", "hata": f"{type(h).__name__}: {h}"[:300]})
             return 1
     if k in ("kapat", "ac"):
         yaz(EV / "ayar.json", json.dumps({**ayar(), "kapali": k == "kapat"}, ensure_ascii=False, indent=1))
         return print("RelayMemory", "kapalı" if k == "kapat" else "açık")
+    if k == "maliyet":
+        import verim
+        try:
+            print(json.dumps(verim.maliyet(*a),ensure_ascii=False,indent=2))
+        except (ValueError,TypeError):
+            print("maliyet [1–3650 gün]")
+            return 1
+        return
     if k == "ara":
         return print(arac("hafiza_ara", {"soru": a[0], "proje": a[1] if a[1:] else None}, "komut"))
     komut = {"durum": durum, "verim": verim_raporu, "hafta": hafta, "adaylar": adaylar, "onayla": lambda i: karar(i, True), "reddet": lambda i, n="": karar(i, False, n),

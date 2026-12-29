@@ -267,25 +267,217 @@ def sistem(paket, hedef):
     print("Kuruldu:", hedef, "| sistem:", SISTEM)
 
 
+def tespit():
+    cla, cod, gem = yollar()
+    local = Path(os.environ.get("LOCALAPPDATA") or EVIM / "AppData/Local")
+    programlar = local / "Programs"
+    adaylar = {
+        "codex": ("codex", cod/"config.toml",cod/"sessions"),
+        "claude": ("claude",cla/"projects",EVIM/".local/bin/claude.exe"),
+        "gemini": ("gemini",gem/"installation_id",gem/"tmp"),
+        "cursor": ("cursor",programlar/"cursor/Cursor.exe",EVIM/".cursor/projects",
+                   EVIM/"AppData/Roaming/Cursor/User"),
+        "antigravity": ("antigravity",programlar/"Antigravity/Antigravity.exe",
+                        gem/"antigravity-ide",gem/"antigravity-cli",gem/"antigravity"),
+    }
+    return [ad for ad,(exe,*izler) in adaylar.items()
+            if shutil.which(exe) or any(p.exists() for p in izler)]
+
+
+def hedefler():
+    cla,cod,gem = yollar()
+    return {"claude":[cla/"settings.json",cla/"CLAUDE.md"],
+            "codex":[cod/"hooks.json",cod/"config.toml",cod/"AGENTS.md"],
+            "antigravity":[gem/"config/hooks.json",gem/"config/mcp_config.json",gem/"GEMINI.md"],
+            "gemini":[gem/"settings.json"],
+            "cursor":[EVIM/".cursor/hooks.json",EVIM/".cursor/mcp.json"]}
+
+
+def kesfet(plan=False):
+    sonuc = {}
+    atla = oku_json(EV/"ayar.json").get("haric",[])
+    for ad in tespit():
+        if ad in atla:
+            sonuc[ad]="hariç"
+            continue
+        try:
+            dosyalar = hedefler()[ad]
+            metinler = [oku(p) for p in dosyalar]
+            if any("hafiza_kaydet" in s and "relaymemory" not in s.lower() for s in metinler):
+                sonuc[ad]="diğer kurulum"
+                continue
+            if ad in ("cursor","gemini"):
+                settings = oku_json(dosyalar[0])
+                mcp = oku_json(dosyalar[-1]).get("mcpServers",{})
+                olaylar = (("sessionStart","beforeSubmitPrompt","postToolUse","postToolUseFailure","stop")
+                           if ad=="cursor" else ("SessionStart","BeforeAgent","AfterAgent"))
+                hazir = "relaymemory" in mcp and all(bizim(settings.get("hooks",{}).get(key,[])) for key in olaylar)
+            else:
+                hazir = all("relaymemory" in s.lower() for s in metinler)
+            if hazir:
+                sonuc[ad]="yapılandırılmış"
+                continue
+            if ad=="claude" and not (shutil.which("claude.cmd") or shutil.which("claude")):
+                sonuc[ad]="CLI bekleniyor"
+                continue
+            if ad=="codex" and "relaymemory" in tomllib.loads(metinler[1]).get("mcp_servers",{}) and TBAS not in metinler[1]:
+                sonuc[ad]="özel ayar korundu"
+                continue
+            baglayici(ad,plan,True)
+            sonuc[ad]="plan" if plan else "bağlandı"
+        except (OSError,ValueError,TypeError,AttributeError,subprocess.SubprocessError) as exc:
+            sonuc[ad]="hata: "+type(exc).__name__
+    return sonuc
+
+
+def baglayici(ad,plan,ekle):
+    if ad in ("cursor","gemini"):
+        yeni_istemci(ad,plan,ekle)
+    else:
+        {"claude":claude,"codex":codex,"antigravity":antigravity}[ad](plan,ekle)
+
+
+def zamanla(sil=False):
+    """Windows kullanıcı görevi. Parola saklanmaz, yönetici yetkisi gerekmez."""
+    if os.name!="nt":
+        return "Windows dışında kur.py rutin komutunu zamanlayın"
+    import hashlib
+    suffix=hashlib.sha256(str(EV).encode()).hexdigest()[:12]
+    ad="RelayMemory-"+suffix
+    python=Path(PY).with_name("pythonw.exe")
+    if not python.exists():
+        python=Path(PY)
+    betik = SISTEM/"kur.py"
+    ortam={**os.environ,"GB_TASK":ad,"GB_APP":str(python),"GB_SCRIPT":str(betik),
+           "GB_REMOVE":"1" if sil else "0"}
+    kod = r"""
+$ErrorActionPreference='Stop'
+$svc = New-Object -ComObject Schedule.Service
+$svc.Connect()
+$folder=$svc.GetFolder('\')
+$name=$env:GB_TASK
+$old=$folder.GetTasks(0) | Where-Object {$_.Name -eq $name}
+$argsText='-B "' + $env:GB_SCRIPT + '" rutin'
+if ($old -and $old.Definition.Actions.Item(1).Arguments -ne $argsText) { throw 'Task name conflict' }
+if ($env:GB_REMOVE -eq '1') {
+    if ($old) {$folder.DeleteTask($name,0)}
+    exit 0
+}
+$user=[Security.Principal.WindowsIdentity]::GetCurrent().Name
+$task=$svc.NewTask(0)
+$task.RegistrationInfo.Description='Local client discovery and weekly maintenance'
+$task.Settings.StartWhenAvailable=$true
+$task.Settings.DisallowStartIfOnBatteries=$false
+$task.Settings.StopIfGoingOnBatteries=$false
+$task.Settings.ExecutionTimeLimit='PT15M'
+$task.Settings.MultipleInstances=2
+$task.Principal.UserId=$user
+$task.Principal.LogonType=3
+$task.Principal.RunLevel=0
+$trigger=$task.Triggers.Create(2)
+$trigger.StartBoundary=(Get-Date).Date.AddHours(9).ToString('s')
+$trigger.DaysInterval=1
+$trigger.Repetition.Interval='PT6H'
+$trigger.Repetition.Duration='P1D'
+$action=$task.Actions.Create(0)
+$action.Path=$env:GB_APP
+$action.Arguments=$argsText
+$action.WorkingDirectory=Split-Path $env:GB_SCRIPT
+$registered=$folder.RegisterTaskDefinition($name,$task,6,$user,$null,3)
+if (!$registered.Enabled) {throw 'Task disabled'}
+"""
+    ps=Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"
+    subprocess.run([str(ps),"-NoProfile","-NonInteractive","-Command",kod],
+                   check=True,env=ortam,timeout=45,creationflags=subprocess.CREATE_NO_WINDOW)
+    return ad
+
+
+def rutin():
+    import time
+    import relay
+    if relay.ayar().get("kapali") or os.environ.get("RELAYMEMORY_KAPALI"):
+        return
+    with relay.kilit("otomatik",bekle=1,omur=1200):
+        yol=EV/"kayit"/"otomatik.json"
+        kayit=oku_json(yol)
+        kayit["istemciler"]=kesfet()
+        kayit["kontrol"]=relay.simdi()
+        yaz_json(yol,kayit,False)
+        if time.time()-kayit.get("zaman",0)>=7*86400:
+            with relay.kilit("bakim",bekle=5,omur=1200):
+                relay.bakim()
+                hafta=relay.hafta()
+                rapor={k:hafta[k] for k in ("istem","hafiza_gelen_istem","istem_basi_karakter","gecikme_ms_medyan")}
+                for k in ("yeni_kayit","onay_bekleyen","gozden_gecirilecek","acikta_sir_olan_not"):
+                    rapor[k]=len(hafta[k])
+                rapor["tarih"]=relay.simdi()
+                import verim
+                rapor["maliyet"]=verim.maliyet(7)
+                rapor["rehberler"]=relay.rehber_kontrol()
+                rapor["yedek_dosya_sayisi"]=relay.yedek_dogrula(
+                    str(max(relay.YEDEK.glob("relaymemory-*.zip"),key=lambda p:p.stat().st_mtime)))
+                yaz_json(EV/"kayit"/"haftalik.json",rapor,False)
+                if rapor["rehberler"]["sorunlu"]:
+                    raise ValueError("Rehber bütünlüğü bozuk")
+            kayit["zaman"]=time.time()
+            kayit["son_bakim"]=relay.simdi()
+            yaz_json(yol,kayit,False)
+        if sys.stdout is not None:
+            print(json.dumps(kayit,ensure_ascii=False))
+
+
+
 def main():
-    sys.stdout.reconfigure(encoding="utf-8")
+    if sys.stdout is not None:
+        sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     alt = p.add_subparsers(dest="is_", required=True)
     s = alt.add_parser("sistem")
     s.add_argument("--paket", required=True)
     s.add_argument("--kasa")
-    istemciler = {"claude": claude, "codex": codex, "antigravity": antigravity,
-                  **{ad: (lambda plan, ekle, ad=ad: yeni_istemci(ad,plan,ekle)) for ad in ("gemini","cursor")}}
+    s.add_argument("--elle",action="store_true",help="Otomatik keşif ve görev kaydını atla")
+    alt.add_parser("rutin")
+    alt.add_parser("kesfet").add_argument("--plan",action="store_true")
+    alt.add_parser("zamanla").add_argument("--sil",action="store_true")
+    istemciler = list(hedefler())
     for ad in ("bagla", "coz"):
         b = alt.add_parser(ad)
         b.add_argument("--istemci", nargs="+", choices=istemciler, default=list(istemciler))
         b.add_argument("--plan", action="store_true")
     a = p.parse_args()
     if a.is_ == "sistem":
-        return sistem(a.paket, a.kasa)
+        sistem(a.paket, a.kasa)
+        if not a.elle:
+            subprocess.run([PY,str(SISTEM/"kur.py"),"kesfet"],check=True)
+            subprocess.run([PY,str(SISTEM/"kur.py"),"zamanla"],check=True)
+        return
+    if a.is_=="kesfet":
+        print(json.dumps(kesfet(a.plan),ensure_ascii=False))
+        return
+    if a.is_=="zamanla":
+        print(zamanla(a.sil))
+        return
+    if a.is_=="rutin":
+        if sys.stdout is None:
+            sys.stdout = open(os.devnull, "w", encoding="utf-8")
+        try:
+            return rutin()
+        except Exception as exc:
+            import relay
+            relay.ekle("hata.jsonl",{"olay":"rutin","hata":type(exc).__name__})
+            raise
     for ad in a.istemci:
         print(f"[{ad}]")
-        istemciler[ad](a.plan, a.is_ == "bagla")
+        baglayici(ad,a.plan,a.is_=="bagla")
+        if not a.plan:
+            ayar=oku_json(EV/"ayar.json")
+            haric=set(ayar.get("haric",[]))
+            if a.is_=="coz":
+                haric.add(ad)
+            else:
+                haric.discard(ad)
+            ayar["haric"]=sorted(haric)
+            yaz_json(EV/"ayar.json",ayar,False)
     if a.is_ == "bagla" and not a.plan:
         print("\nCodex: /hooks (terminal) ya da Settings > Hooks ekranında üç RelayMemory kancasını bir kez onayla.")
 
