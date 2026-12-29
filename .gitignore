@@ -1,0 +1,15 @@
+*
+!/.gitignore
+!/README.md
+!/relay.py
+!/kur.py
+!/verim.py
+!/SKILL.md
+!/takip.json
+!/testler/
+!/testler/test_*.py
+!/belgeler/
+!/belgeler/secici/
+!/belgeler/secici/core/
+!/belgeler/secici/core/*/
+!/belgeler/secici/core/*/SKILL.md

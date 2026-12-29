@@ -1,0 +1,6 @@
+[
+ {"ad": "AvenoxBeyin", "denenen": "3.41.1", "atom": "https://github.com/avenoxai/avenoxbeyin/releases.atom"},
+ {"ad": "Claude Code", "denenen": "2.1.358", "atom": "https://github.com/anthropics/claude-code/releases.atom"},
+ {"ad": "Codex CLI", "denenen": "0.179.0", "npm": "https://registry.npmjs.org/@openai/codex/latest"},
+ {"ad": "MCP belirtimi", "denenen": "2026-07-28", "atom": "https://github.com/modelcontextprotocol/modelcontextprotocol/releases.atom"}
+]
