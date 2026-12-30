@@ -395,6 +395,47 @@ def dizin_izi():
     return iz.hexdigest()
 
 
+def istem_ara(soru, proje, istemci):
+    # Kanca tek istek işler. Kasadan yalnız motorun kendi modülleri yüklenir.
+    import runpy
+    dizin = kasa() / ".claude/scripts"
+    koruma = runpy.run_path(str(dizin / "beyin_v3_import_guard.py"))
+    if not koruma["protect"](str(dizin)):
+        raise RuntimeError("Beyin modül koruması etkinleştirilemedi")
+    sys.path.insert(0, str(dizin))
+    try:
+        from beyin_v3 import HARNESSES, MemoryStore
+        kanal = istemci if istemci in HARNESSES else "codex"
+        with contextlib.closing(MemoryStore(EV / "durum", kasa(), read_only=True, busy_timeout=1)) as depo:
+            sonuc = depo.context_for(kanal, soru[:500], strict=True,
+                                      limit=6, budget_chars=6000, write_passages=False)
+            if not sonuc["records"]:
+                # Türkçe ek veya takma ad yüzünden kaçan tek açık eşleşmeyi koru.
+                aday = depo.context_for(kanal, soru[:500], limit=20,
+                                         budget_chars=20000, write_passages=False)
+                sorgu = [katla(soru[:500])]
+                uygun = [k for k in aday["records"] if k["source"].startswith("knowledge/relay/")
+                         and k.get("project") in (None, proje) and alaka(sorgu, k)]
+                if len(uygun) == 1:
+                    sonuc = {"records": uygun}
+        kayitlar = [k for k in sonuc["records"] if k.get("remote_allowed") is not False
+                and k.get("project") in (None, proje) and k.get("source") != "Ana Sayfa.md"]
+    finally:
+        sys.path.remove(str(dizin))
+    if len(kayitlar) < 2:
+        return kayitlar
+    # Aynı kalıptaki notlarda ortak sözcükler konuyu ayırt etmez.
+    terimler = set(katla(soru[:500]).split()) - _YAYGIN - set('nedir neydi nelerdir hangisi kac'.split())
+    eslesmeler = []
+    for k in kayitlar:
+        metin = " ".join([k["text"], *k.get("aliases", [])])
+        eslesmeler.append(terimler.intersection(katla(metin).split()))
+    ortak = set.intersection(*eslesmeler)
+    if len(ortak) >= 2 and terimler - ortak:
+        return [k for k, eslesen in zip(kayitlar, eslesmeler) if eslesen - ortak]
+    return kayitlar
+
+
 def hizli_ara(soru, proje, sinir):
     # Yalnız otomatik bağlam için. Sorgu ve kayıt metni diske kopyalanmaz.
     dosya = EV / "durum" / "relay-hiz.json"
@@ -495,7 +536,7 @@ def istem(istemci, oturum, proje, soz):
     if soz.startswith("/") or len(katla(soz).split()) < 3:
         return "", 0
     p, gorulen_yol = [], KAYIT / "gorulen.json"
-    uygun = hizli_ara(soz, proje, 6)
+    uygun = istem_ara(soz, proje, istemci)
     if not uygun:
         return (KAYIT_IPUCU if KALICI_ISARET.search(soz) else ""), 0
     uygun.sort(key=dogrulanmis_ders, reverse=True)

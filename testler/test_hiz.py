@@ -24,7 +24,7 @@ def test(kok):
         g.ekle("istem.jsonl",{"soz":s})
     assert list(g.sondan_istemler())==list(reversed(g.satirlar("istem.jsonl")))
     kayit = {"id":"x","text":"ilk sürüm","source":"deneme.md"}
-    with patch.object(g,"hizli_ara",return_value=[kayit]):
+    with patch.object(g,"istem_ara",return_value=[kayit]):
         def sor(c):
             return g.istem(c,"aynı","deneme","hangi sürüm var")[0]
         assert "ilk sürüm" in sor("claude")

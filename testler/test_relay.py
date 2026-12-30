@@ -117,6 +117,17 @@ def grup_hatirla(kok, paket):
                     "lastUserInput": "çizelge için hangi ton uygun olur"}))
         return json.loads(r.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"] if r.stdout else ""
     assert "turkuaz" in ag(1) and ag(2) == ""
+    for ad in ("Zümrütkartal", "Safirbaykuş", "Yakutsincap"):
+        assert ad not in e.soyle("codex", e.b, f"{ad} konusu nedir", ad)
+    for ad, kod in (("Atlas", "R17"), ("Deniz", "K24"), ("Çınar", "N56")):
+        metin = f"{ad} grubunun sevkiyat bölgesi {kod} olarak belirlendi."
+        e.soyle("claude", e.a, metin, ad)
+        assert e.kaydet(metin, metin, "bilgi", ayri_kayit=True)["durum"] == "kaydedildi"
+    soru = "Atlas grubunun sevkiyat bölgesi nedir?"
+    yanit = e.soyle("claude", e.a, soru, "bolge")
+    assert "R17" in yanit and "K24" not in yanit and "N56" not in yanit, yanit
+    assert not e.soyle("claude", e.a, soru, "bolge")
+    assert not e.soyle("claude", e.a, "Kuzey grubunun sevkiyat bölgesi nedir?", "eksik")
     # kapatma anahtarı
     e.relay("kapat")
     assert e.soyle("codex", e.b, "çizelge için hangi ton uygun olur", "c9") == ""
